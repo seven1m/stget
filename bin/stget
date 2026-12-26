@@ -1,0 +1,92 @@
+#!/usr/bin/env ruby
+require 'fileutils'
+require_relative '../lib/identity'
+require_relative '../lib/cleanup'
+require_relative '../lib/transfer'
+require_relative '../lib/bep'
+require_relative '../lib/index'
+require 'timeout'
+require 'json'
+$stdout.sync = true
+File.umask(0o077)
+
+class Client
+  include BEP
+  include Identity
+  include Cleanup
+  include Index
+  include Transfer
+
+  USAGE = <<~HELP
+    Usage:
+      stget ls [PATH]     List the remote share or a directory within it
+      stget get PATH      Download the specified directory
+      stget clean         Prune missing-file records and retired Syncthing metadata
+      stget clean --all   Also discard the cached remote index
+      stget id            Print the local device ID
+
+    Paths are relative to the remote share.
+  HELP
+
+  def initialize
+    if ARGV.empty? || [%w[--help], %w[-h], %w[help]].include?(ARGV)
+      puts USAGE
+      exit
+    end
+    @command, path = ARGV
+    abort USAGE unless [%w[id], %w[clean], %w[clean --all]].include?(ARGV) ||
+                       (@command == 'ls' && ARGV.size <= 2) ||
+                       (@command == 'get' && ARGV.size == 2 && !path.empty?)
+    @home = ENV.fetch('STGET_HOME', File.expand_path('~/.local/state/stget'))
+    FileUtils.mkdir_p(@home)
+    @lock = File.open("#{@home}/lock.one", 'w')
+    abort 'Already running' unless @lock.flock(File::LOCK_EX | File::LOCK_NB)
+    if ARGV == ["id"]
+      print_identity
+      exit
+    end
+    cfg = JSON.parse(File.read("#{@home}/native.json"))
+    @host, @port, @peer, @folder, @root = cfg.values_at('host', 'port', 'peer', 'folder', 'root')
+    if @command == 'clean'
+      clean(all: path == '--all')
+      exit
+    end
+    if @command == 'ls' && [nil, '.', '/'].include?(path)
+      @selection = ''.b
+    else
+      @selection = path.delete_suffix('/').b
+      validate(@selection)
+    end
+  end
+
+  def list(entries)
+    unless @selection.empty?
+      directory = entries.delete(@selection)
+      raise "Directory not found: #{@selection}" unless directory
+      raise "Not a directory: #{@selection}" unless directory[2] == 1
+    end
+    entries.keys.sort.each do |name|
+      label = File.basename(name)
+      label = label.dump if label.match?(/[[:cntrl:]]/)
+      puts label + (entries[name][2] == 1 ? '/' : '')
+    end
+  end
+
+  def run
+    connect
+    entries = index
+    return list(entries) if @command == 'ls'
+    puts "Found #{entries.size} entries under #{@selection}"
+    transfer(entries)
+  ensure
+    @socket&.close
+    @io&.close
+  end
+end
+
+begin
+  Timeout.timeout(Integer(ENV.fetch('SYNC_TIMEOUT', '1800'))) { Client.new.run }
+rescue StandardError => e
+  warn ENV['SYNC_DEBUG'] ? e.full_message : e.message
+  exit 1
+end
