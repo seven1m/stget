@@ -36,7 +36,7 @@
         let pkgs = nixpkgs.legacyPackages.${system};
         in {
           default = pkgs.mkShellNoCC {
-            packages = [ (ruby pkgs) ];
+            packages = [ (ruby pkgs) pkgs.pkg-config ];
             shellHook = ''
               unset GEM_PATH
               export PATH="$PWD/bin:$PATH"
