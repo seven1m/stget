@@ -27,6 +27,29 @@ module Index
     File.join(@home, Digest::SHA256.hexdigest(@peer + '/' + @folder) + '.idx')
   end
 
+  def manage_cache(action)
+    cache = cache_path
+    paths = [cache + '.json.tmp', cache + '.json', cache]
+    files = paths.select { |path| File.file?(path) && !File.symlink?(path) }
+    if files.empty?
+      puts "#{@folder}: no cached index (0 bytes)"
+      return
+    end
+    bytes = files.sum { |path| File.stat(path).blocks * 512 }
+    if action == 'clear'
+      files.each { |path| File.unlink(path) }
+      puts "#{@folder}: cleared index (#{bytes} bytes)"
+    else
+      puts format('%s: %.2f MiB (%d bytes) on disk', @folder, bytes.fdiv(1 << 20), bytes)
+    end
+  end
+
+  def cluster_folders
+    type, body = frame
+    raise 'Expected cluster config' unless type.zero?
+    decode(body, [1])[1].map { |raw| decode(raw, [16]) }
+  end
+
   def index
     @cache = cache_path
     @io = File.open(@cache, File::RDWR | File::CREAT)
@@ -39,9 +62,7 @@ module Index
     @io.seek(length)
     devices = [encode(1 => @me, 4 => 1), encode(1 => @remote, 4 => 1, 6 => @sequence, 8 => @index_id)]
     send_frame(0, 1 => encode(1 => @folder, 6 => 1, 16 => devices))
-    type, body = frame
-    raise 'Expected cluster config' unless type.zero?
-    share = decode(body, [1])[1].map { |f| decode(f, [16]) }.find { |d| d[1] == @folder }
+    share = cluster_folders.find { |d| d[1] == @folder }
     raise 'Folder unavailable or paused' unless share && share.fetch(7, 0).zero?
     peer = share[16].map { |d| decode(d) }.find { |d| d[1] == @remote }
     @maximum = peer.fetch(6, 0)

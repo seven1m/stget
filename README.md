@@ -3,12 +3,28 @@
 A download-only Ruby client for Syncthing's [Block Exchange Protocol](https://docs.syncthing.net/specs/bep-v1.html). It connects directly over TCP/TLS and verifies the remote certificate against the configured device ID. The remote machine runs Syncthing. Locally it uses Ruby with OpenSSL and standard libraries only.
 
 ```sh
-stget ls                             # list the remote share
-stget ls Pictures/2026               # list a remote directory
-stget get Pictures/2026/2026-12-27   # download one subtree
-stget id                             # display the local device ID
-stget --help
+stget folders
+stget etbra-puoqt ls
+stget hwvix-3ppnt ls 2026
+stget hwvix-3ppnt get 2026 ./photos
+stget etbra-puoqt get Documents/report.pdf .
+stget id
 ```
+
+Run `stget folders` to list IDs and labels the peer shares with this device without fetching file indexes.
+Specify the Syncthing folder ID first for every share operation. Share each
+folder with the same device ID. The destination directory is required and
+created if missing. The example above copies the tree into `./photos/2026`.
+**Existing files with different contents are replaced**, including local edits.
+Unrelated files are retained. Each copy verifies existing blocks directly.
+Only the remote index is cached per share. No copy history is saved.
+
+## Index cache
+
+Run `stget FOLDER_ID cache status` to see disk usage or
+`stget FOLDER_ID cache clear` to reclaim that space. Both work offline.
+Clearing affects only the selected share on the configured peer. The next
+`ls` or `get` downloads its full index again. Copied files stay in place.
 
 ## Configuration
 
@@ -18,9 +34,7 @@ The profile is `~/.local/state/stget`, overridable with `STGET_HOME`. Protect it
 {
   "host": "192.168.1.60",
   "port": 22000,
-  "peer": "REMOTE-DEVICE-ID",
-  "folder": "REMOTE-FOLDER-ID",
-  "root": "/home/tim/OneDrive"
+  "peer": "REMOTE-DEVICE-ID"
 }
 ```
 

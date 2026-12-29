@@ -1,7 +1,6 @@
 #!/usr/bin/env ruby
 require 'fileutils'
 require_relative '../lib/identity'
-require_relative '../lib/cleanup'
 require_relative '../lib/transfer'
 require_relative '../lib/bep'
 require_relative '../lib/index'
@@ -13,30 +12,34 @@ File.umask(0o077)
 class Client
   include BEP
   include Identity
-  include Cleanup
   include Index
   include Transfer
 
   USAGE = <<~HELP
     Usage:
-      stget ls [PATH]     List the remote share or a directory within it
-      stget get PATH      Download the specified directory
-      stget clean         Prune missing-file records and retired Syncthing metadata
-      stget clean --all   Also discard the cached remote index
-      stget id            Print the local device ID
+      stget folders                       List folder IDs and labels shared by the peer
+      stget FOLDER_ID ls [PATH]           List a share or directory
+      stget FOLDER_ID get PATH DEST_DIR   Copy a file or directory into DEST_DIR
+      stget FOLDER_ID cache status        Show local index disk usage
+      stget FOLDER_ID cache clear         Discard the local index
+      stget id                            Print the local device ID
 
-    Paths are relative to the remote share.
+    Existing files with different contents are replaced.
   HELP
+
 
   def initialize
     if ARGV.empty? || [%w[--help], %w[-h], %w[help]].include?(ARGV)
       puts USAGE
       exit
     end
-    @command, path = ARGV
-    abort USAGE unless [%w[id], %w[clean], %w[clean --all]].include?(ARGV) ||
-                       (@command == 'ls' && ARGV.size <= 2) ||
-                       (@command == 'get' && ARGV.size == 2 && !path.empty?)
+    @folder, @command, path, destination = ARGV
+    unless [%w[id], %w[folders]].include?(ARGV)
+      abort USAGE if @folder.empty? || @folder.start_with?('-') || %w[ls get cache].include?(@folder)
+      abort USAGE unless (@command == 'ls' && ARGV.size.between?(2, 3)) ||
+                         (@command == 'get' && ARGV.size == 4 && !path.empty? && !destination.empty?) ||
+                         (@command == 'cache' && ARGV.size == 3 && %w[status clear].include?(path))
+    end
     @home = ENV.fetch('STGET_HOME', File.expand_path('~/.local/state/stget'))
     FileUtils.mkdir_p(@home)
     @lock = File.open("#{@home}/lock.one", 'w')
@@ -46,11 +49,16 @@ class Client
       exit
     end
     cfg = JSON.parse(File.read("#{@home}/native.json"))
-    @host, @port, @peer, @folder, @root = cfg.values_at('host', 'port', 'peer', 'folder', 'root')
-    if @command == 'clean'
-      clean(all: path == '--all')
+    @host, @port, @peer = cfg.values_at('host', 'port', 'peer')
+    if @command == 'cache'
+      manage_cache(path)
       exit
     end
+    if ARGV == ['folders']
+      @command = 'folders'
+      return
+    end
+    @root = File.expand_path(destination) if destination
     if @command == 'ls' && [nil, '.', '/'].include?(path)
       @selection = ''.b
     else
@@ -74,6 +82,15 @@ class Client
 
   def run
     connect
+    if @command == 'folders'
+      send_frame(0, {})
+      cluster_folders.sort_by { |share| share.fetch(1) }.each do |share|
+        fields = [share.fetch(1), share.fetch(2, '')]
+        fields << '(paused)' if share[7] == 1
+        puts fields.map { |value| value.match?(/[[:cntrl:]]/) ? value.dump : value }.join("\t").rstrip
+      end
+      return
+    end
     entries = index
     return list(entries) if @command == 'ls'
     puts "Found #{entries.size} entries under #{@selection}"

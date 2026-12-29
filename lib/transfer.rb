@@ -39,9 +39,9 @@ module Transfer
     path
   end
 
-  def download(name, info)
-    path = File.join(@root.b, name.b)
-    directory(File.dirname(name.b)) if name.include?('/')
+  def download(name, info, relative)
+    path = File.join(@root.b, relative)
+    directory(File.dirname(relative)) if relative.include?('/')
     raise "Unsafe destination #{path}" if File.symlink?(path) || (File.exist?(path) && !File.file?(path))
     size = info.fetch(3, 0)
     offset = 0
@@ -55,19 +55,9 @@ module Transfer
     end
     raise "Invalid file length for #{name}" unless offset == size
     old = File.open(path, File::RDONLY | File::NOFOLLOW) if File.exist?(path)
-    digest = Digest::SHA256.new
-    if old && old.size == size && blocks.all? { |b|
-         data = old.read(b.fetch(2, 0))
-         digest << data if data
-         matches?(data, b)
-       }
-      @known[name] = digest.hexdigest
+    if old && old.size == size && blocks.all? { |block| matches?(old.read(block.fetch(2, 0)), block) }
       return false
     end
-    if old && @known[name] != Digest::SHA256.file(path).hexdigest
-      raise "Local changes preserved at #{path}. Move the file aside to download the remote version."
-    end
-    digest.reset
     puts "Downloading #{name}"
     Tempfile.create(['.stget-', '.tmp'], File.dirname(path)) do |tmp|
       tmp.binmode
@@ -76,7 +66,6 @@ module Transfer
         data = old&.read(block.fetch(2, 0))
         data = ''.b if size.zero?
         data = block_data(name, block, i) unless matches?(data, block)
-        digest << data
         tmp.write(data)
       end
       tmp.flush
@@ -87,35 +76,31 @@ module Transfer
       end
       File.rename(tmp.path, path)
     end
-    @known[name] = digest.hexdigest
     true
   ensure
     old&.close
   end
 
   def transfer(entries)
-    raise "Directory not found: #{@selection}" unless entries.dig(@selection, 2) == 1
-    raise 'Expected an absolute destination' unless @root.start_with?('/')
-    Dir.mkdir(@root) unless File.directory?(@root)
+    raise "Source not found: #{@selection}" unless entries.key?(@selection)
     raise 'Destination root is a symlink' if File.symlink?(@root)
-    manifest = @cache + '.files'
-    @known = File.exist?(manifest) ? JSON.parse(File.read(manifest)) : {}
+    FileUtils.mkdir_p(@root)
+    prefix = File.dirname(@selection.b) + '/'
     total = changed = 0
     entries.each do |name, info|
       name = name.dup.force_encoding(Encoding::UTF_8)
       raise "Invalid filename" unless name.valid_encoding?
       validate(name)
+      relative = name.b.delete_prefix(prefix)
       case info.fetch(2, 0)
-      when 1 then directory(name.b)
+      when 1 then directory(relative)
       when 0
         total += 1
-        changed += 1 if download(name, info)
+        changed += 1 if download(name, info, relative)
       else
         raise "Unsupported symlink: #{name}"
       end
     end
-    File.write(manifest + '.tmp', JSON.generate(@known))
-    File.rename(manifest + '.tmp', manifest)
     puts "Verified #{total} files, downloaded #{changed}"
   end
 end
