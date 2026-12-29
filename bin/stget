@@ -105,11 +105,16 @@ class Client
     existing = devices.find { |entry| entry['name'] == name }
     case action
     when 'list', 'ls'
-      puts devices.empty? ? 'No devices configured' : "NAME\tHOST\tPORT\tDEVICE ID"
+      return puts 'No devices configured' if devices.empty?
+      rows = [['NAME', 'HOST', 'PORT', 'DEVICE ID']]
       devices.each do |entry|
         label = entry.fetch('name')
         label += ' (default)' if entry['name'] == cfg['default_device']
-        puts [label, *entry.values_at('host', 'port', 'peer')].join("\t")
+        rows << [label, entry['host'], entry['port'].to_s, entry['peer']]
+      end
+      widths = rows.transpose.map { |column| column.map(&:length).max }
+      rows.each do |name, host, port, id|
+        puts [name.ljust(widths[0]), host.ljust(widths[1]), port.ljust(widths[2]), id].join('  ')
       end
       return
     when 'add'

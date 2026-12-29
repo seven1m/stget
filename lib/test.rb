@@ -127,7 +127,12 @@ Dir.mktmpdir do |home|
   run.call('device', 'default', 'main')
   listing = run.call('device', 'list')
   raise unless run.call('device', 'ls') == listing
-  raise unless listing.include?("main (default)\tlocalhost\t22000") && listing.include?("backup\t::1\t22001")
+  expected = <<~TABLE
+    NAME            HOST       PORT   DEVICE ID
+    main (default)  localhost  22000  #{id}
+    backup          ::1        22001  #{id}
+  TABLE
+  raise listing unless listing == expected.strip
   run.call('device', 'add', 'backup', 'other', id, success: false)
   run.call('device', 'add', 'bad', 'other', id[0...-1] + (id.end_with?('A') ? 'B' : 'A'), success: false)
   run.call('device', 'remove', 'main', success: false)
