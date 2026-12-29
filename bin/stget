@@ -1,5 +1,6 @@
 #!/usr/bin/env ruby
 require 'fileutils'
+require 'tempfile'
 require_relative '../lib/identity'
 require_relative '../lib/transfer'
 require_relative '../lib/bep'
@@ -17,6 +18,10 @@ class Client
 
   USAGE = <<~HELP
     Usage:
+      stget device list
+      stget device add NAME HOST DEVICE_ID [PORT]
+      stget device default NAME           Set the default remote device
+      stget device remove NAME
       stget folders                       List folder IDs and labels shared by the peer
       stget FOLDER_ID ls [PATH]           List a share or directory
       stget FOLDER_ID get PATH DEST_DIR   Copy a file or directory into DEST_DIR
@@ -24,17 +29,26 @@ class Client
       stget FOLDER_ID cache clear         Discard the local index
       stget id                            Print the local device ID
 
+    Prefix folders, ls, get or cache with --device NAME to select another peer.
     Existing files with different contents are replaced.
   HELP
-
 
   def initialize
     if ARGV.empty? || [%w[--help], %w[-h], %w[help]].include?(ARGV)
       puts USAGE
       exit
     end
+    if ARGV.first == '--device'
+      ARGV.shift
+      device = ARGV.shift
+      abort USAGE if device.to_s.empty? || device.start_with?('-') || ARGV.empty? || ARGV == ['id']
+    end
     @folder, @command, path, destination = ARGV
-    unless [%w[id], %w[folders]].include?(ARGV)
+    management = ARGV == %w[device list] ||
+                 (ARGV.take(2) == %w[device add] && ARGV.size.between?(5, 6)) ||
+                 (ARGV.first == 'device' && %w[remove default].include?(ARGV[1]) && ARGV.size == 3)
+    abort USAGE if management && device
+    unless management || [%w[id], %w[folders]].include?(ARGV)
       abort USAGE if @folder.empty? || @folder.start_with?('-') || %w[ls get cache].include?(@folder)
       abort USAGE unless (@command == 'ls' && ARGV.size.between?(2, 3)) ||
                          (@command == 'get' && ARGV.size == 4 && !path.empty? && !destination.empty?) ||
@@ -48,8 +62,18 @@ class Client
       print_identity
       exit
     end
-    cfg = JSON.parse(File.read("#{@home}/native.json"))
-    @host, @port, @peer = cfg.values_at('host', 'port', 'peer')
+    config = File.join(@home, 'native.json')
+    cfg = load_config(config)
+    devices = cfg.fetch('devices')
+    if management
+      manage_devices(config, cfg, *ARGV.drop(1))
+      exit
+    end
+    abort 'Configure a peer with stget device add NAME HOST DEVICE_ID' if devices.empty?
+    device ||= cfg.fetch('default_device')
+    selected = devices.find { |entry| entry['name'] == device }
+    abort "Unknown device: #{device}" unless selected
+    @host, @port, @peer = selected.values_at('host', 'port', 'peer')
     if @command == 'cache'
       manage_cache(path)
       exit
@@ -64,6 +88,68 @@ class Client
     else
       @selection = path.delete_suffix('/').b
       validate(@selection)
+    end
+  end
+
+  def load_config(config)
+    return {'devices' => []} unless File.exist?(config)
+    cfg = JSON.parse(File.read(config))
+    devices = cfg['devices']
+    if cfg['peer']
+      devices = cfg.fetch('devices', {}).map { |name, entry| entry.merge('name' => name) }
+      devices.unshift(cfg.slice('host', 'port', 'peer').merge('name' => cfg.fetch('name', 'default')))
+      return {'default_device' => devices.first['name'], 'devices' => devices}
+    end
+    abort 'Expected a list of devices' unless devices.is_a?(Array) && devices.all? { |entry| entry.is_a?(Hash) }
+    names = devices.map { |entry| entry['name'] }
+    abort 'Expected unique device names' unless names.all? { |name| name.is_a?(String) && !name.empty? } && names.uniq == names
+    if !cfg.key?('default_device') && devices.any? { |entry| entry.key?('default') }
+      defaults = devices.select { |entry| entry['default'] == true }
+      abort 'Expected one default device' unless defaults.one?
+      cfg['default_device'] = defaults.first['name']
+    end
+    devices.each { |entry| entry.delete('default') }
+    abort 'default_device must name a configured device' unless devices.empty? || names.include?(cfg['default_device'])
+    cfg
+  end
+
+  def manage_devices(config, cfg, action, name = nil, host = nil, peer = nil, port = '22000')
+    devices = cfg.fetch('devices')
+    existing = devices.find { |entry| entry['name'] == name }
+    case action
+    when 'list'
+      puts devices.empty? ? 'No devices configured' : "NAME\tHOST\tPORT\tDEVICE ID"
+      devices.each do |entry|
+        label = entry.fetch('name')
+        label += ' (default)' if entry['name'] == cfg['default_device']
+        puts [label, *entry.values_at('host', 'port', 'peer')].join("\t")
+      end
+      return
+    when 'add'
+      abort 'Invalid device name' unless name.match?(/\A[[:alnum:]_][[:alnum:]_.-]*\z/)
+      abort "Device already configured: #{name}" if existing
+      abort 'Invalid host' if host.empty? || host.match?(/[[:space:][:cntrl:]]/)
+      abort 'Invalid port' unless port.match?(/\A[0-9]+\z/) && port.to_i.between?(1, 65535)
+      peer = peer.upcase.delete('-')
+      abort 'Invalid device ID' unless peer.match?(/\A[A-Z2-7]{56}\z/)
+      digits = peer.scan(/.{14}/).flat_map { |group| group[0, 13].chars.map { |char| ALPHABET.index(char) } }
+      id = format_device_id(digits)
+      abort 'Invalid device ID checksum' unless id.delete('-') == peer
+      cfg['default_device'] = name if devices.empty?
+      devices << {'name' => name, 'host' => host, 'port' => port.to_i, 'peer' => id}
+    when 'default'
+      abort "Unknown device: #{name}" unless existing
+      cfg['default_device'] = name
+    when 'remove'
+      abort "Unknown device: #{name}" unless existing
+      abort 'Cannot remove the default device' if name == cfg['default_device']
+      devices.delete(existing)
+    end
+    Tempfile.create('native', @home) do |file|
+      file.write(JSON.pretty_generate(cfg) + "\n")
+      file.flush
+      file.fsync
+      File.rename(file.path, config)
     end
   end
 

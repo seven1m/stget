@@ -123,14 +123,18 @@ module BEP
 
   def device_id(cert)
     raw = Digest::SHA256.digest(cert.to_der)
-    alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
-    digits = (raw.unpack1('B*') + '0000').scan(/...../).map { |b| b.to_i(2) }
+    format_device_id((raw.unpack1('B*') + '0000').scan(/...../).map { |b| b.to_i(2) })
+  end
+
+  ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+
+  def format_device_id(digits)
     groups = digits.each_slice(13).map do |group|
       sum = group.each_with_index.sum do |v, i|
         product = v * (i.odd? ? 2 : 1)
         product / 32 + product % 32
       end
-      (group + [-sum % 32]).map { |v| alphabet[v] }.join
+      (group + [-sum % 32]).map { |v| ALPHABET[v] }.join
     end
     groups.join.scan(/.{7}/).join('-')
   end

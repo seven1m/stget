@@ -69,7 +69,7 @@ Dir.mktmpdir { |root| Check.new.run(root) }
 require 'open3'
 Dir.mktmpdir do |home|
   cli = File.expand_path('../bin/stget', __dir__)
-  [%w[get], ['get', ''], %w[get a b], %w[test cache], %w[test cache clear extra], %w[test clean], %w[test get Pictures], %w[ls], %w[ls Pictures], %w[--folder test ls]].each do |args|
+  [%w[--device], %w[--device backup], %w[get], ['get', ''], %w[get a b], %w[test cache], %w[test cache clear extra], %w[test clean], %w[test get Pictures], %w[ls], %w[ls Pictures], %w[--folder test ls]].each do |args|
     _, error, status = Open3.capture3({'STGET_HOME' => home}, cli, *args)
     raise "Expected usage error for #{args.inspect}" unless !status.success? && error.include?('stget FOLDER_ID get PATH DEST_DIR')
   end
@@ -78,20 +78,60 @@ end
 
 Dir.mktmpdir do |home|
   cli = File.expand_path('../bin/stget', __dir__)
-  File.write(File.join(home, 'native.json'), JSON.generate(peer: 'peer'))
+  File.write(File.join(home, 'native.json'), JSON.generate(peer: 'peer', devices: {backup: {peer: 'second'}}))
   cache = File.join(home, Digest::SHA256.hexdigest('peer/test') + '.idx')
   other = File.join(home, Digest::SHA256.hexdigest('peer/other') + '.idx')
+  backup = File.join(home, Digest::SHA256.hexdigest('second/test') + '.idx')
+  File.write(backup, 'backup')
   paths = [cache, cache + '.json', cache + '.json.tmp']
   (paths + [other]).each { |path| File.write(path, 'fixture') }
-  invoke = lambda do |action|
-    out, err, status = Open3.capture3({'STGET_HOME' => home}, cli, 'test', 'cache', action)
+  invoke = lambda do |action, *options|
+    out, err, status = Open3.capture3({'STGET_HOME' => home}, cli, *options, 'test', 'cache', action)
     raise err unless status.success?
     out
   end
   bytes = paths.sum { |path| File.stat(path).blocks * 512 }
   raise unless invoke.call('status').include?("(#{bytes} bytes)")
+  _, error, status = Open3.capture3({'STGET_HOME' => home}, cli, '--device', 'unknown', 'test', 'cache', 'clear')
+  raise unless !status.success? && error.include?('Unknown device')
+  raise unless invoke.call('clear', '--device', 'backup').include?('cleared index')
+  raise if File.exist?(backup)
+  raise unless invoke.call('status').include?("(#{bytes} bytes)")
   raise unless invoke.call('clear').include?('cleared index')
   raise if paths.any? { |path| File.exist?(path) }
   raise unless File.read(other) == 'fixture'
   %w[status clear].each { |action| raise unless invoke.call(action).include?('0 bytes') }
+end
+
+Dir.mktmpdir do |home|
+  cli = File.expand_path('../bin/stget', __dir__)
+  run = lambda do |*args, success: true|
+    out, err, status = Open3.capture3({'STGET_HOME' => home}, cli, *args)
+    raise "#{args.inspect}: #{err}" unless status.success? == success
+    out.strip
+  end
+  id = run.call('id')
+  run.call('device', 'add', 'main', 'localhost', id)
+  run.call('device', 'add', 'backup', '::1', id, '22001')
+  config = File.join(home, 'native.json')
+  cfg = JSON.parse(File.read(config))
+  raise unless cfg['default_device'] == 'main' && cfg['devices'].none? { |entry| entry.key?('default') }
+  File.write(config, JSON.generate(cfg.merge('default_device' => 'missing')))
+  run.call('device', 'list', success: false)
+  File.write(config, JSON.generate(cfg))
+  run.call('device', 'default', 'backup')
+  run.call('device', 'default', 'unknown', success: false)
+  raise unless JSON.parse(File.read(config)) == cfg.merge('default_device' => 'backup')
+  raise unless run.call('device', 'list').include?('backup (default)')
+  run.call('device', 'remove', 'backup', success: false)
+  run.call('device', 'default', 'main')
+  listing = run.call('device', 'list')
+  raise unless listing.include?("main (default)\tlocalhost\t22000") && listing.include?("backup\t::1\t22001")
+  run.call('device', 'add', 'backup', 'other', id, success: false)
+  run.call('device', 'add', 'bad', 'other', id[0...-1] + (id.end_with?('A') ? 'B' : 'A'), success: false)
+  run.call('device', 'remove', 'main', success: false)
+  raise unless run.call('device', 'list') == listing
+  run.call('device', 'remove', 'backup')
+  raise if run.call('device', 'list').include?('backup')
+  raise unless run.call('id') == id
 end
