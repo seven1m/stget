@@ -69,16 +69,16 @@ Dir.mktmpdir { |root| Check.new.run(root) }
 require 'open3'
 Dir.mktmpdir do |home|
   cli = File.expand_path('../bin/stget', __dir__)
-  [%w[--device], %w[--device backup], %w[get], ['get', ''], %w[get a b], %w[test cache], %w[test cache clear extra], %w[test clean], %w[test get Pictures], %w[ls], %w[ls Pictures], %w[--folder test ls]].each do |args|
+  [%w[--device], %w[--device backup], %w[get], ['get', ''], %w[get a b], %w[test cache], %w[test cache clear extra], %w[test clean], %w[test get Pictures], %w[ls], %w[test ls], %w[test get Pictures dest], %w[test cache status], %w[cache clear], %w[cache bad test], %w[--folder test ls]].each do |args|
     _, error, status = Open3.capture3({'STGET_HOME' => home}, cli, *args)
-    raise "Expected usage error for #{args.inspect}" unless !status.success? && error.include?('stget FOLDER_ID get PATH DEST_DIR')
+    raise "Expected usage error for #{args.inspect}" unless !status.success? && error.include?('stget get FOLDER_ID PATH DEST_DIR')
   end
   raise 'Invalid arguments accessed profile' unless Dir.empty?(home)
 end
 
 Dir.mktmpdir do |home|
   cli = File.expand_path('../bin/stget', __dir__)
-  File.write(File.join(home, 'native.json'), JSON.generate(peer: 'peer', devices: {backup: {peer: 'second'}}))
+  File.write(File.join(home, 'native.json'), JSON.generate(default_device: 'main', devices: [{name: 'main', peer: 'peer'}, {name: 'backup', peer: 'second'}]))
   cache = File.join(home, Digest::SHA256.hexdigest('peer/test') + '.idx')
   other = File.join(home, Digest::SHA256.hexdigest('peer/other') + '.idx')
   backup = File.join(home, Digest::SHA256.hexdigest('second/test') + '.idx')
@@ -86,13 +86,13 @@ Dir.mktmpdir do |home|
   paths = [cache, cache + '.json', cache + '.json.tmp']
   (paths + [other]).each { |path| File.write(path, 'fixture') }
   invoke = lambda do |action, *options|
-    out, err, status = Open3.capture3({'STGET_HOME' => home}, cli, *options, 'test', 'cache', action)
+    out, err, status = Open3.capture3({'STGET_HOME' => home}, cli, *options, 'cache', action, 'test')
     raise err unless status.success?
     out
   end
   bytes = paths.sum { |path| File.stat(path).blocks * 512 }
   raise unless invoke.call('status').include?("(#{bytes} bytes)")
-  _, error, status = Open3.capture3({'STGET_HOME' => home}, cli, '--device', 'unknown', 'test', 'cache', 'clear')
+  _, error, status = Open3.capture3({'STGET_HOME' => home}, cli, '--device', 'unknown', 'cache', 'clear', 'test')
   raise unless !status.success? && error.include?('Unknown device')
   raise unless invoke.call('clear', '--device', 'backup').include?('cleared index')
   raise if File.exist?(backup)
@@ -126,6 +126,7 @@ Dir.mktmpdir do |home|
   run.call('device', 'remove', 'backup', success: false)
   run.call('device', 'default', 'main')
   listing = run.call('device', 'list')
+  raise unless run.call('device', 'ls') == listing
   raise unless listing.include?("main (default)\tlocalhost\t22000") && listing.include?("backup\t::1\t22001")
   run.call('device', 'add', 'backup', 'other', id, success: false)
   run.call('device', 'add', 'bad', 'other', id[0...-1] + (id.end_with?('A') ? 'B' : 'A'), success: false)

@@ -18,15 +18,15 @@ class Client
 
   USAGE = <<~HELP
     Usage:
-      stget device list
+      stget device list                   Alias: device ls
       stget device add NAME HOST DEVICE_ID [PORT]
       stget device default NAME           Set the default remote device
       stget device remove NAME
       stget folders                       List folder IDs and labels shared by the peer
-      stget FOLDER_ID ls [PATH]           List a share or directory
-      stget FOLDER_ID get PATH DEST_DIR   Copy a file or directory into DEST_DIR
-      stget FOLDER_ID cache status        Show local index disk usage
-      stget FOLDER_ID cache clear         Discard the local index
+      stget ls FOLDER_ID [PATH]           List a share or directory
+      stget get FOLDER_ID PATH DEST_DIR   Copy a file or directory into DEST_DIR
+      stget cache status FOLDER_ID        Show local index disk usage
+      stget cache clear FOLDER_ID         Discard the local index
       stget id                            Print the local device ID
 
     Prefix folders, ls, get or cache with --device NAME to select another peer.
@@ -43,13 +43,14 @@ class Client
       device = ARGV.shift
       abort USAGE if device.to_s.empty? || device.start_with?('-') || ARGV.empty? || ARGV == ['id']
     end
-    @folder, @command, path, destination = ARGV
-    management = ARGV == %w[device list] ||
+    @command, @folder, path, destination = ARGV
+    management = [%w[device list], %w[device ls]].include?(ARGV) ||
                  (ARGV.take(2) == %w[device add] && ARGV.size.between?(5, 6)) ||
                  (ARGV.first == 'device' && %w[remove default].include?(ARGV[1]) && ARGV.size == 3)
     abort USAGE if management && device
     unless management || [%w[id], %w[folders]].include?(ARGV)
-      abort USAGE if @folder.empty? || @folder.start_with?('-') || %w[ls get cache].include?(@folder)
+      @folder, path = path, @folder if @command == 'cache'
+      abort USAGE if @folder.to_s.empty? || @folder.start_with?('-')
       abort USAGE unless (@command == 'ls' && ARGV.size.between?(2, 3)) ||
                          (@command == 'get' && ARGV.size == 4 && !path.empty? && !destination.empty?) ||
                          (@command == 'cache' && ARGV.size == 3 && %w[status clear].include?(path))
@@ -78,10 +79,7 @@ class Client
       manage_cache(path)
       exit
     end
-    if ARGV == ['folders']
-      @command = 'folders'
-      return
-    end
+    return if @command == 'folders'
     @root = File.expand_path(destination) if destination
     if @command == 'ls' && [nil, '.', '/'].include?(path)
       @selection = ''.b
@@ -95,20 +93,9 @@ class Client
     return {'devices' => []} unless File.exist?(config)
     cfg = JSON.parse(File.read(config))
     devices = cfg['devices']
-    if cfg['peer']
-      devices = cfg.fetch('devices', {}).map { |name, entry| entry.merge('name' => name) }
-      devices.unshift(cfg.slice('host', 'port', 'peer').merge('name' => cfg.fetch('name', 'default')))
-      return {'default_device' => devices.first['name'], 'devices' => devices}
-    end
     abort 'Expected a list of devices' unless devices.is_a?(Array) && devices.all? { |entry| entry.is_a?(Hash) }
     names = devices.map { |entry| entry['name'] }
     abort 'Expected unique device names' unless names.all? { |name| name.is_a?(String) && !name.empty? } && names.uniq == names
-    if !cfg.key?('default_device') && devices.any? { |entry| entry.key?('default') }
-      defaults = devices.select { |entry| entry['default'] == true }
-      abort 'Expected one default device' unless defaults.one?
-      cfg['default_device'] = defaults.first['name']
-    end
-    devices.each { |entry| entry.delete('default') }
     abort 'default_device must name a configured device' unless devices.empty? || names.include?(cfg['default_device'])
     cfg
   end
@@ -117,7 +104,7 @@ class Client
     devices = cfg.fetch('devices')
     existing = devices.find { |entry| entry['name'] == name }
     case action
-    when 'list'
+    when 'list', 'ls'
       puts devices.empty? ? 'No devices configured' : "NAME\tHOST\tPORT\tDEVICE ID"
       devices.each do |entry|
         label = entry.fetch('name')
