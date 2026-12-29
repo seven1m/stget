@@ -69,7 +69,7 @@ Dir.mktmpdir { |root| Check.new.run(root) }
 require 'open3'
 Dir.mktmpdir do |home|
   cli = File.expand_path('../bin/stget', __dir__)
-  [%w[--device], %w[--device backup], %w[get], ['get', ''], %w[get a b], %w[test cache], %w[test cache clear extra], %w[test clean], %w[test get Pictures], %w[ls], %w[test ls], %w[test get Pictures dest], %w[test cache status], %w[cache clear], %w[cache bad test], %w[--folder test ls]].each do |args|
+  [%w[--device], %w[--device backup], %w[get], ['get', ''], %w[get a b], %w[get test/Pictures], %w[ls test/Pictures extra], %w[get test/Pictures extra dest], %w[test cache], %w[test cache clear extra], %w[test clean], %w[test get Pictures], %w[ls], %w[test ls], %w[test get Pictures dest], %w[test cache status], %w[cache clear], %w[cache bad test], %w[--folder test ls]].each do |args|
     _, error, status = Open3.capture3({'STGET_HOME' => home}, cli, *args)
     raise "Expected usage error for #{args.inspect}" unless !status.success? && error.include?('stget get FOLDER_ID PATH DEST_DIR')
   end

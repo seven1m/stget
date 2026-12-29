@@ -43,6 +43,10 @@ class Client
       device = ARGV.shift
       abort USAGE if device.to_s.empty? || device.start_with?('-') || ARGV.empty? || ARGV == ['id']
     end
+    if %w[ls get].include?(ARGV.first) && ARGV[1]&.include?('/')
+      folder, relative = ARGV[1].split('/', 2)
+      ARGV[1, 1] = [folder, relative]
+    end
     @command, @folder, path, destination = ARGV
     management = [%w[device list], %w[device ls]].include?(ARGV) ||
                  (ARGV.take(2) == %w[device add] && ARGV.size.between?(5, 6)) ||
@@ -81,7 +85,7 @@ class Client
     end
     return if @command == 'folders'
     @root = File.expand_path(destination) if destination
-    if @command == 'ls' && [nil, '.', '/'].include?(path)
+    if @command == 'ls' && [nil, '', '.', '/'].include?(path)
       @selection = ''.b
     else
       @selection = path.delete_suffix('/').b
