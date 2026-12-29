@@ -1,6 +1,17 @@
 # stget
 
-A download-only Ruby client for Syncthing's [Block Exchange Protocol](https://docs.syncthing.net/specs/bep-v1.html). It connects directly over TCP/TLS and verifies the remote certificate against the configured device ID. The remote machine runs Syncthing. Install the SQLite dependency with `bundle install` and run `bundle exec bin/stget`, or use the Nix environment.
+A download-only Ruby client for Syncthing's [Block Exchange Protocol](https://docs.syncthing.net/specs/bep-v1.html). It connects directly over TCP/TLS and verifies the remote certificate against the configured device ID. The remote machine runs Syncthing.
+
+## Build
+
+```sh
+nix develop    # or use direnv
+make build
+stget --help
+make test
+```
+
+`stget` is built in the `build` directory.
 
 ## Setup
 
@@ -25,7 +36,7 @@ stget get etbra-puoqt Documents ./Documents             # copy a folder from the
 ## Tab completion
 
 Add the line for your shell to its startup file, using the full path to
-`bin/stget` if it is outside your PATH.
+`build/stget` if it is outside your PATH.
 
 ```sh
 # ~/.bashrc

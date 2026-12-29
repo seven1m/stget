@@ -1,4 +1,4 @@
-#!/usr/bin/env ruby
+#!/usr/bin/env natalie
 require 'fileutils'
 require 'tempfile'
 require_relative '../lib/identity'
@@ -40,7 +40,11 @@ class Client
     @home = ENV.fetch('STGET_HOME', File.expand_path('~/.local/state/stget'))
     if ARGV.first == 'completion'
       abort USAGE unless ARGV.size == 2 && %w[bash zsh].include?(ARGV.last)
-      print File.read(File.expand_path("../completions/stget.#{ARGV.last}", __dir__))
+      if ARGV.last == 'bash'
+        print include_str!('../completions/stget.bash')
+      else
+        print include_str!('../completions/stget.zsh')
+      end
       exit
     end
     if ARGV.first == '__complete'

@@ -5,6 +5,8 @@ require_relative 'bep'
 require_relative 'transfer'
 require_relative 'index'
 
+CLI = File.expand_path('../build/stget', __dir__)
+
 class Check
   include BEP
   include Index
@@ -94,14 +96,13 @@ class Check
   end
 
   def check_completion(home)
-    cli = File.expand_path('../bin/stget', __dir__)
     cfg = {default_device: 'main', devices: [{name: 'main', peer: 'peer'}]}
     File.write(File.join(home, 'config.json'), JSON.generate(cfg))
     @db.close
     open_database(cache_path)
     raise unless @index_id == (1 << 64) - 1 && @sequence == 4
     complete = lambda do |*args|
-      out, err, status = Open3.capture3({'STGET_HOME' => home}, cli, '__complete', *args)
+      out, err, status = Open3.capture3({'STGET_HOME' => home}, CLI, '__complete', *args)
       raise err unless status.success?
       out.lines.map(&:chomp)
     end
@@ -120,16 +121,14 @@ end
 Dir.mktmpdir { |root| Check.new.run(root) }
 
 Dir.mktmpdir do |home|
-  cli = File.expand_path('../bin/stget', __dir__)
   [%w[--device], %w[--device backup], %w[get], ['get', ''], %w[get a b], %w[get test/Pictures], %w[ls test/Pictures extra], %w[get test/Pictures extra dest], %w[test cache], %w[test cache clear extra], %w[test clean], %w[test get Pictures], %w[ls], %w[test ls], %w[test get Pictures dest], %w[test cache status], %w[cache clear], %w[cache bad test], %w[--folder test ls]].each do |args|
-    _, error, status = Open3.capture3({'STGET_HOME' => home}, cli, *args)
+    _, error, status = Open3.capture3({'STGET_HOME' => home}, CLI, *args)
     raise "Expected usage error for #{args.inspect}" unless !status.success? && error.include?('stget get FOLDER_ID PATH DEST_DIR')
   end
   raise 'Invalid arguments accessed profile' unless Dir.empty?(home)
 end
 
 Dir.mktmpdir do |home|
-  cli = File.expand_path('../bin/stget', __dir__)
   File.write(File.join(home, 'config.json'), JSON.generate(default_device: 'main', devices: [{name: 'main', peer: 'peer'}, {name: 'backup', peer: 'second'}]))
   %w[peer second].each { |id| Dir.mkdir(File.join(home, id)) }
   cache = File.join(home, 'peer', 'test.sqlite3')
@@ -139,15 +138,15 @@ Dir.mktmpdir do |home|
   paths = [cache, cache + '-journal']
   (paths + [other]).each { |path| File.write(path, 'fixture') }
   invoke = lambda do |action, *options|
-    out, err, status = Open3.capture3({'STGET_HOME' => home}, cli, *options, 'cache', action, 'test')
+    out, err, status = Open3.capture3({'STGET_HOME' => home}, CLI, *options, 'cache', action, 'test')
     raise err unless status.success?
     out
   end
-  _, _, status = Open3.capture3({'STGET_HOME' => home}, cli, 'cache', 'clear', '../test')
+  _, _, status = Open3.capture3({'STGET_HOME' => home}, CLI, 'cache', 'clear', '../test')
   raise if status.success?
   bytes = paths.sum { |path| File.stat(path).blocks * 512 }
   raise unless invoke.call('status').include?("(#{bytes} bytes)")
-  _, error, status = Open3.capture3({'STGET_HOME' => home}, cli, '--device', 'unknown', 'cache', 'clear', 'test')
+  _, error, status = Open3.capture3({'STGET_HOME' => home}, CLI, '--device', 'unknown', 'cache', 'clear', 'test')
   raise unless !status.success? && error.include?('Unknown device')
   raise unless invoke.call('clear', '--device', 'backup').include?('cleared index')
   raise if File.exist?(backup)
@@ -159,9 +158,8 @@ Dir.mktmpdir do |home|
 end
 
 Dir.mktmpdir do |home|
-  cli = File.expand_path('../bin/stget', __dir__)
   run = lambda do |*args, success: true|
-    out, err, status = Open3.capture3({'STGET_HOME' => home}, cli, *args)
+    out, err, status = Open3.capture3({'STGET_HOME' => home}, CLI, *args)
     raise "#{args.inspect}: #{err}" unless status.success? == success
     out.strip
   end
