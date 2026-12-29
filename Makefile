@@ -4,7 +4,7 @@
 PLATFORM := $(shell uname -m)-$(shell uname -s | tr A-Z a-z)
 ARCHIVE := natalie-nightly-$(PLATFORM).tar.gz
 NATALIE := build/natalie/bin/natalie
-SOURCES := $(filter-out lib/test.rb,$(wildcard lib/*.rb))
+SOURCES := $(wildcard lib/*.rb)
 export GEM_HOME := $(CURDIR)/.gem
 export GEM_PATH := $(GEM_HOME):$(CURDIR)/build/natalie/libexec/natalie/build/bundled-gems
 
@@ -34,7 +34,7 @@ build/stget: bin/stget $(SOURCES) completions/stget.bash completions/stget.zsh .
 	$(NATALIE) -c $@ "$(CURDIR)/bin/stget"
 
 test: build/stget
-	$(NATALIE) "$(CURDIR)/lib/test.rb"
+	$(NATALIE) "$(CURDIR)/test/stget_test.rb"
 
 clean:
 	rm -rf build .gem/.bundle
