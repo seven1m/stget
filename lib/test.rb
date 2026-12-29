@@ -1,3 +1,4 @@
+require 'open3'
 require 'tmpdir'
 require 'json'
 require_relative 'bep'
@@ -16,16 +17,19 @@ class Check
   def run(root)
     raise unless inflate([9].pack('N') + "\x32abc\x03\x00".b) == 'abcabcabc'
     @root = root
-    @cache = root + '/index'
-    @io = File.open(@cache, 'w+b')
-    @selection = 'Pictures/A'
+    @home = root
+    @peer = 'peer'
     @folder = 'test'
-    @index_id = 42
+    Dir.mkdir(File.join(root, @peer))
+    check_migration
+    @selection = 'Pictures/A'
+    @index_id = (1 << 64) - 1
     @payload = 'first'
     records = ['Pictures/A', 'Pictures/B'].flat_map do |path|
       [encode(1 => path, 2 => 1), file(path)]
     end
     update(encode(1 => @folder, 2 => records, 3 => 4), true)
+    raise unless @db.get_first_value("SELECT count(*) FROM files WHERE typeof(parent) != 'text' OR typeof(name) != 'text'").zero?
     @command = 'ls'
     @selection = ''.b
     raise unless selected_entries.empty? # fixture has no explicit Pictures entry
@@ -33,6 +37,7 @@ class Check
     raise unless selected_entries.keys.sort == %w[Pictures/A Pictures/B]
     @selection = 'Pictures/A'
     raise unless selected_entries.keys.sort == %w[Pictures/A Pictures/A/file]
+    check_completion(root)
     raise if File.exist?(root + '/Pictures')
     @command = 'get'
     transfer(selected_entries)
@@ -53,9 +58,57 @@ class Check
     transfer(selected_entries)
     raise unless File.read(@root + '/file') == 'second'
     raise unless Dir.glob(root + '/**/*.files*').empty?
+    check_updates
     puts 'Checks passed'
   ensure
-    @io&.close
+    @db&.close
+  end
+
+  def check_migration
+    db = SQLite3::Database.new(cache_path)
+    db.execute('CREATE TABLE files (parent BLOB, name BLOB, kind INTEGER, body BLOB, PRIMARY KEY(parent, name)) WITHOUT ROWID')
+    db.execute('INSERT INTO files VALUES (?, ?, 1, ?)', ['Café'.b, '旅行'.b, 'data'.b])
+    db.close
+    open_database(cache_path)
+    @command = 'ls'
+    @selection = 'Café'.b
+    raise unless selected_entries.keys == ['Café/旅行'.b]
+    raise unless @db.get_first_row('SELECT typeof(parent), typeof(name), typeof(body) FROM files') == %w[text text blob]
+  end
+
+  def check_updates
+    @selection = 'Pictures/B'
+    deleted = encode(1 => 'Pictures/B/file', 6 => 1)
+    # A bad record must roll back both the preceding delete and the checkpoint.
+    begin
+      update(encode(1 => @folder, 2 => [deleted, ''.b], 3 => 6, 4 => 5), false)
+      raise 'Accepted malformed record'
+    rescue KeyError
+      raise unless selected_entries.key?('Pictures/B/file')
+      raise unless @db.get_first_value('SELECT sequence FROM checkpoint') == 5
+    end
+    update(encode(1 => @folder, 2 => [deleted, file('Pictures/B2')], 3 => 6, 4 => 5), false)
+    raise unless selected_entries.keys == ['Pictures/B']
+    update(encode(1 => @folder, 2 => file('New'), 3 => 1), true)
+    raise unless selected_entries.empty?
+  end
+
+  def check_completion(home)
+    cli = File.expand_path('../bin/stget', __dir__)
+    cfg = {default_device: 'main', devices: [{name: 'main', peer: 'peer'}]}
+    File.write(File.join(home, 'config.json'), JSON.generate(cfg))
+    @db.close
+    open_database(cache_path)
+    raise unless @index_id == (1 << 64) - 1 && @sequence == 4
+    complete = lambda do |*args|
+      out, err, status = Open3.capture3({'STGET_HOME' => home}, cli, '__complete', *args)
+      raise err unless status.success?
+      out.lines.map(&:chomp)
+    end
+    raise unless complete.call('--device', 'ma') == ['main']
+    raise unless complete.call('ls', 'test/Pictures/') == %w[test/Pictures/A/ test/Pictures/B/]
+    raise unless complete.call('get', 'test', 'Pictures/A/f') == ['Pictures/A/file']
+    raise unless complete.call('ls', 'test', 'Pictures/A/f').empty?
   end
 
   def file(path)
@@ -66,7 +119,6 @@ end
 
 Dir.mktmpdir { |root| Check.new.run(root) }
 
-require 'open3'
 Dir.mktmpdir do |home|
   cli = File.expand_path('../bin/stget', __dir__)
   [%w[--device], %w[--device backup], %w[get], ['get', ''], %w[get a b], %w[get test/Pictures], %w[ls test/Pictures extra], %w[get test/Pictures extra dest], %w[test cache], %w[test cache clear extra], %w[test clean], %w[test get Pictures], %w[ls], %w[test ls], %w[test get Pictures dest], %w[test cache status], %w[cache clear], %w[cache bad test], %w[--folder test ls]].each do |args|
@@ -78,18 +130,21 @@ end
 
 Dir.mktmpdir do |home|
   cli = File.expand_path('../bin/stget', __dir__)
-  File.write(File.join(home, 'native.json'), JSON.generate(default_device: 'main', devices: [{name: 'main', peer: 'peer'}, {name: 'backup', peer: 'second'}]))
-  cache = File.join(home, Digest::SHA256.hexdigest('peer/test') + '.idx')
-  other = File.join(home, Digest::SHA256.hexdigest('peer/other') + '.idx')
-  backup = File.join(home, Digest::SHA256.hexdigest('second/test') + '.idx')
+  File.write(File.join(home, 'config.json'), JSON.generate(default_device: 'main', devices: [{name: 'main', peer: 'peer'}, {name: 'backup', peer: 'second'}]))
+  %w[peer second].each { |id| Dir.mkdir(File.join(home, id)) }
+  cache = File.join(home, 'peer', 'test.sqlite3')
+  other = File.join(home, 'peer', 'other.sqlite3')
+  backup = File.join(home, 'second', 'test.sqlite3')
   File.write(backup, 'backup')
-  paths = [cache, cache + '.json', cache + '.json.tmp']
+  paths = [cache, cache + '-journal']
   (paths + [other]).each { |path| File.write(path, 'fixture') }
   invoke = lambda do |action, *options|
     out, err, status = Open3.capture3({'STGET_HOME' => home}, cli, *options, 'cache', action, 'test')
     raise err unless status.success?
     out
   end
+  _, _, status = Open3.capture3({'STGET_HOME' => home}, cli, 'cache', 'clear', '../test')
+  raise if status.success?
   bytes = paths.sum { |path| File.stat(path).blocks * 512 }
   raise unless invoke.call('status').include?("(#{bytes} bytes)")
   _, error, status = Open3.capture3({'STGET_HOME' => home}, cli, '--device', 'unknown', 'cache', 'clear', 'test')
@@ -113,7 +168,7 @@ Dir.mktmpdir do |home|
   id = run.call('id')
   run.call('device', 'add', 'main', 'localhost', id)
   run.call('device', 'add', 'backup', '::1', id, '22001')
-  config = File.join(home, 'native.json')
+  config = File.join(home, 'config.json')
   cfg = JSON.parse(File.read(config))
   raise unless cfg['default_device'] == 'main' && cfg['devices'].none? { |entry| entry.key?('default') }
   File.write(config, JSON.generate(cfg.merge('default_device' => 'missing')))

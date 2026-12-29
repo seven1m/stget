@@ -5,6 +5,7 @@
 
   outputs = { self, nixpkgs }:
     let
+      ruby = pkgs: pkgs.ruby_4_0.withPackages (gems: [ gems.sqlite3 ]);
       eachSystem = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ];
     in {
       packages = eachSystem (system:
@@ -16,14 +17,17 @@
               root = ./.;
               fileset = nixpkgs.lib.fileset.unions [
                 ./bin/stget
+                ./completions
                 (nixpkgs.lib.fileset.difference ./lib ./lib/test.rb)
               ];
             };
-            buildInputs = [ pkgs.ruby_4_0 ];
+            buildInputs = [ (ruby pkgs) ];
             installPhase = ''
               mkdir -p "$out/bin" "$out/lib"
+              cp -r completions "$out/"
               cp lib/*.rb "$out/lib/"
               cp bin/stget "$out/bin/"
+              substituteInPlace "$out/bin/stget" --replace-fail "#!/usr/bin/env ruby" "#!${ruby pkgs}/bin/ruby"
             '';
           };
         });
@@ -32,7 +36,7 @@
         let pkgs = nixpkgs.legacyPackages.${system};
         in {
           default = pkgs.mkShellNoCC {
-            packages = [ pkgs.ruby_4_0 ];
+            packages = [ (ruby pkgs) ];
             shellHook = ''
               unset GEM_PATH
               export PATH="$PWD/bin:$PATH"

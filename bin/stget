@@ -5,6 +5,7 @@ require_relative '../lib/identity'
 require_relative '../lib/transfer'
 require_relative '../lib/bep'
 require_relative '../lib/index'
+require_relative '../lib/completion'
 require 'timeout'
 require 'json'
 $stdout.sync = true
@@ -14,10 +15,12 @@ class Client
   include BEP
   include Identity
   include Index
+  include Completion
   include Transfer
 
   USAGE = <<~HELP
     Usage:
+      stget completion bash|zsh           Print shell completion script
       stget device list                   Alias: device ls
       stget device add NAME HOST DEVICE_ID [PORT]
       stget device default NAME           Set the default remote device
@@ -34,6 +37,16 @@ class Client
   HELP
 
   def initialize
+    @home = ENV.fetch('STGET_HOME', File.expand_path('~/.local/state/stget'))
+    if ARGV.first == 'completion'
+      abort USAGE unless ARGV.size == 2 && %w[bash zsh].include?(ARGV.last)
+      print File.read(File.expand_path("../completions/stget.#{ARGV.last}", __dir__))
+      exit
+    end
+    if ARGV.first == '__complete'
+      Timeout.timeout(5) { complete(ARGV.drop(1)) }
+      exit
+    end
     if ARGV.empty? || [%w[--help], %w[-h], %w[help]].include?(ARGV)
       puts USAGE
       exit
@@ -59,7 +72,6 @@ class Client
                          (@command == 'get' && ARGV.size == 4 && !path.empty? && !destination.empty?) ||
                          (@command == 'cache' && ARGV.size == 3 && %w[status clear].include?(path))
     end
-    @home = ENV.fetch('STGET_HOME', File.expand_path('~/.local/state/stget'))
     FileUtils.mkdir_p(@home)
     @lock = File.open("#{@home}/lock.one", 'w')
     abort 'Already running' unless @lock.flock(File::LOCK_EX | File::LOCK_NB)
@@ -67,11 +79,10 @@ class Client
       print_identity
       exit
     end
-    config = File.join(@home, 'native.json')
-    cfg = load_config(config)
+    cfg = load_config
     devices = cfg.fetch('devices')
     if management
-      manage_devices(config, cfg, *ARGV.drop(1))
+      manage_devices(cfg, *ARGV.drop(1))
       exit
     end
     abort 'Configure a peer with stget device add NAME HOST DEVICE_ID' if devices.empty?
@@ -93,7 +104,13 @@ class Client
     end
   end
 
-  def load_config(config)
+  def config_path
+    directory = ENV.fetch('STGET_HOME', File.expand_path('~/.config/stget'))
+    File.join(directory, 'config.json')
+  end
+
+  def load_config
+    config = config_path
     return {'devices' => []} unless File.exist?(config)
     cfg = JSON.parse(File.read(config))
     devices = cfg['devices']
@@ -104,7 +121,7 @@ class Client
     cfg
   end
 
-  def manage_devices(config, cfg, action, name = nil, host = nil, peer = nil, port = '22000')
+  def manage_devices(cfg, action, name = nil, host = nil, peer = nil, port = '22000')
     devices = cfg.fetch('devices')
     existing = devices.find { |entry| entry['name'] == name }
     case action
@@ -141,7 +158,9 @@ class Client
       abort 'Cannot remove the default device' if name == cfg['default_device']
       devices.delete(existing)
     end
-    Tempfile.create('native', @home) do |file|
+    config = config_path
+    FileUtils.mkdir_p(File.dirname(config))
+    Tempfile.create('config', File.dirname(config)) do |file|
       file.write(JSON.pretty_generate(cfg) + "\n")
       file.flush
       file.fsync
@@ -179,7 +198,7 @@ class Client
     transfer(entries)
   ensure
     @socket&.close
-    @io&.close
+    @db&.close
   end
 end
 
