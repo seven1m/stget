@@ -29,9 +29,11 @@ The first device added becomes the default.
 stget folders                                           # list folders
 stget ls etbra-puoqt                                    # list files in the folder
 stget ls hwvix-3ppnt Documents                          # list files in the subfolder
-stget get hwvix-3ppnt Documents/report.pdf ./Documents  # copy a file from the device to a local folder
-stget get etbra-puoqt Documents ./Documents             # copy a folder from the device to a local folder
+stget get hwvix-3ppnt Documents/report.pdf ./Documents/ # copy a file from the device to a local folder
+stget get etbra-puoqt Documents/ ./Documents/           # copy folder contents
 ```
+
+Like [rsync](https://download.samba.org/pub/rsync/rsync.1#USAGE), a trailing slash means _contents_ of the directory.
 
 ## Tab completion
 

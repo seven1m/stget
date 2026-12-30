@@ -82,16 +82,26 @@ module Transfer
   end
 
   def transfer(entries)
-    raise "Source not found: #{@selection}" unless entries.key?(@selection)
+    source = entries[@selection]
+    raise "Source not found: #{@selection}" unless source
+    @root = File.expand_path(@destination)
+    prefix = File.dirname(@selection.b) + '/'
+    if @contents
+      raise "Not a directory: #{@selection}" unless source[2] == 1
+      prefix = @selection.b + '/'
+    elsif source.fetch(2, 0).zero? && !@destination.end_with?('/') && !File.directory?(@root)
+      filename = File.basename(@root).b
+      @root = File.dirname(@root)
+    end
     raise 'Destination root is a symlink' if File.symlink?(@root)
     FileUtils.mkdir_p(@root)
-    prefix = File.dirname(@selection.b) + '/'
     total = changed = 0
     entries.each do |name, info|
       name = name.dup.force_encoding(Encoding::UTF_8)
       raise "Invalid filename" unless name.valid_encoding?
       validate(name)
-      relative = name.b.delete_prefix(prefix)
+      next if @contents && name.b == @selection
+      relative = filename || name.b.delete_prefix(prefix)
       case info.fetch(2, 0)
       when 1 then directory(relative)
       when 0

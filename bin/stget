@@ -27,7 +27,7 @@ class Client
       stget device remove NAME
       stget folders                       List folder IDs and labels shared by the peer
       stget ls FOLDER_ID [PATH]           List a share or directory
-      stget get FOLDER_ID PATH DEST_DIR   Copy a file or directory into DEST_DIR
+      stget get FOLDER_ID PATH DEST       Copy PATH or its contents (PATH/) to DEST
       stget cache status FOLDER_ID        Show local index disk usage
       stget cache clear FOLDER_ID         Discard the local index
       stget id                            Print the local device ID
@@ -99,7 +99,10 @@ class Client
       exit
     end
     return if @command == 'folders'
-    @root = File.expand_path(destination) if destination
+    if @command == 'get'
+      @destination = destination
+      @contents = path.end_with?('/')
+    end
     if @command == 'ls' && [nil, '', '.', '/'].include?(path)
       @selection = ''.b
     else

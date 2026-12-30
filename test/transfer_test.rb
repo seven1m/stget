@@ -21,7 +21,7 @@ class TransferTest < Minitest::Test
   end
 
   def check_transfer(root)
-    @root = root
+    @destination = root
     @home = root
     @peer = 'peer'
     @folder = 'test'
@@ -59,9 +59,26 @@ class TransferTest < Minitest::Test
     transfer(selected_entries)
     assert File.read(target) == 'second'
     @selection = 'Pictures/B/file'
-    @root = root + '/single'
+    @destination = root + '/single/'
     transfer(selected_entries)
-    assert File.read(@root + '/file') == 'second'
+    assert_equal 'second', File.read(root + '/single/file')
+    @destination = root + '/single'
+    transfer(selected_entries)
+    @destination = root + '/renamed'
+    transfer(selected_entries)
+    assert_equal 'second', File.read(@destination)
+    @contents = true
+    assert_raises(RuntimeError) { transfer(selected_entries) }
+    @selection = 'Pictures/B'
+    @destination = root + '/contents'
+    transfer(selected_entries)
+    assert_equal 'second', File.read(@destination + '/file')
+    @destination += '/'
+    transfer(selected_entries)
+    refute File.exist?(@destination + 'B')
+    @contents = false
+    transfer(selected_entries)
+    assert_equal 'second', File.read(@destination + 'B/file')
     assert Dir.glob(root + '/**/*.files*').empty?
     check_updates
   ensure

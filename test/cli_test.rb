@@ -5,7 +5,7 @@ class CLITest < Minitest::Test
     Dir.mktmpdir do |home|
       [%w[--device], %w[--device backup], %w[get], ['get', ''], %w[get a b], %w[get test/Pictures], %w[ls test/Pictures extra], %w[get test/Pictures extra dest], %w[test cache], %w[test cache clear extra], %w[test clean], %w[test get Pictures], %w[ls], %w[test ls], %w[test get Pictures dest], %w[test cache status], %w[cache clear], %w[cache bad test], %w[--folder test ls]].each do |args|
         _, error, status = Open3.capture3({'STGET_HOME' => home}, CLI, *args)
-        assert(!status.success? && error.include?('stget get FOLDER_ID PATH DEST_DIR'), args.inspect)
+        assert(!status.success? && error.include?('stget get FOLDER_ID PATH DEST'), args.inspect)
       end
       assert Dir.empty?(home)
     end
