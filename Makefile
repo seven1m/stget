@@ -8,7 +8,7 @@ SOURCES := $(wildcard lib/*.rb)
 export GEM_HOME := $(CURDIR)/.gem
 export GEM_PATH := $(GEM_HOME):$(CURDIR)/build/natalie/libexec/natalie/build/bundled-gems
 
-.PHONY: build natalie test clean
+.PHONY: build natalie test linux-release clean
 
 build: build/stget
 
@@ -30,11 +30,21 @@ $(NATALIE):
 	BUNDLE_FROZEN=true build/natalie/bin/natalie-bundle install
 	touch $@
 
-build/stget: bin/stget $(SOURCES) completions/stget.bash completions/stget.zsh .gem/.bundle
-	$(NATALIE) -c $@ "$(CURDIR)/bin/stget"
+build/stget: Makefile bin/stget $(SOURCES) completions/stget.bash completions/stget.zsh .gem/.bundle
+	$(NATALIE) --static-nolibc -c $@ "$(CURDIR)/bin/stget"
 
 test: build/stget
 	$(NATALIE) "$(CURDIR)/test/stget_test.rb"
+
+# Keep host-built native gems out of the release build.
+linux-release: natalie
+	docker build -t stget-bookworm - < linux-release.Dockerfile
+	docker run --rm --user "$$(id -u):$$(id -g)" -e HOME=/tmp -w /tmp \
+	  -v "$(CURDIR):/source:ro" -v "$(CURDIR)/build:/output" stget-bookworm sh -ec '\
+	    cp -r /source/Makefile /source/Gemfile* /source/bin /source/completions /source/lib /source/test .; \
+	    mkdir build; ln -s /source/build/natalie build/natalie; \
+	    make test; \
+	    cp build/stget /output/stget'
 
 clean:
 	rm -rf build .gem/.bundle

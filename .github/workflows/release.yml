@@ -15,25 +15,29 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      - run: make test
-      - name: Bundle binary and Natalie libraries
+      - if: runner.os == 'Linux'
+        run: make linux-release
+      - if: runner.os == 'macOS'
+        run: |
+          command -v pkg-config || brew install pkgconf
+          MACOSX_DEPLOYMENT_TARGET=15.0 make test
+      - name: Verify and package executable
         run: |
           platform="$(uname -m)-$(uname -s | tr A-Z a-z)"
-          native=build/natalie/libexec/natalie/build/native
           mkdir package
           cp build/stget package/
           if [[ "$RUNNER_OS" == macOS ]]; then
-            cp -L "$native"/lib{ssl.3,crypto.3,yaml-0.2}.dylib package/
-            install_name_tool -rpath "$PWD/$native" @loader_path package/stget
+            otool -L package/stget > headers.log
+            grep -F '/usr/lib/libSystem.' headers.log
+            if tail -n +2 headers.log | grep -Ev '^[[:space:]]+(/usr/lib/|/System/Library/)'; then exit 1; fi
             codesign --force --sign - package/stget
           else
-            sudo apt-get install -y patchelf
-            for lib in "$native"/*.so*; do
-              if [[ -f "$lib" ]]; then
-                cp -L "$lib" package/
-              fi
-            done
-            patchelf --force-rpath --set-rpath '$ORIGIN' package/stget
+            readelf -l -d package/stget > headers.log
+            grep INTERP headers.log
+            grep -F '[libc.so.6]' headers.log
+            if grep -E 'RPATH|RUNPATH|/nix/store/' headers.log; then exit 1; fi
+            if grep NEEDED headers.log | grep -Ev '\[(lib(c|m|pthread|dl|rt|resolv)\.so\.[0-9]+|ld-linux[^]]+)\]'; then exit 1; fi
+            docker run --rm -v "$PWD/package:/app:ro" debian:12-slim /app/stget --version
           fi
           package/stget --help
           package/stget --version
