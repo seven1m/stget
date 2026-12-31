@@ -2,6 +2,11 @@
 
 A download-only Ruby client for Syncthing's [Block Exchange Protocol](https://docs.syncthing.net/specs/bep-v1.html). It connects directly over TCP/TLS and verifies the remote certificate against the configured device ID. The remote machine runs Syncthing.
 
+## Download
+
+Compiled binaries are available for Linux and macOS on the [Releases](https://github.com/seven1m/stget/releases) page.
+These are compiled with my Ruby compiler [Natalie](https://github.com/natalie-lang/natalie). :-)
+
 ## Build
 
 ```sh
