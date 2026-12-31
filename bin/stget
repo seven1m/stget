@@ -18,6 +18,8 @@ class Client
   include Completion
   include Transfer
 
+  VERSION = '0.1.0'
+
   USAGE = <<~HELP
     Usage:
       stget completion bash|zsh           Print shell completion script
@@ -31,12 +33,17 @@ class Client
       stget cache status FOLDER_ID        Show local index disk usage
       stget cache clear FOLDER_ID         Discard the local index
       stget id                            Print the local device ID
+      stget --version                     Print the stget version
 
     Prefix folders, ls, get or cache with --device NAME to select another peer.
     Existing files with different contents are replaced.
   HELP
 
   def initialize
+    if ARGV == ['--version']
+      puts "stget #{VERSION}"
+      exit
+    end
     @home = ENV.fetch('STGET_HOME', File.expand_path('~/.local/state/stget'))
     if ARGV.first == 'completion'
       abort USAGE unless ARGV.size == 2 && %w[bash zsh].include?(ARGV.last)

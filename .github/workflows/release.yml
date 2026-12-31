@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        runner: [macos-15, ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: make test
+      - name: Bundle binary and Natalie libraries
+        run: |
+          platform="$(uname -m)-$(uname -s | tr A-Z a-z)"
+          native=build/natalie/libexec/natalie/build/native
+          mkdir package
+          cp build/stget package/
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            cp -L "$native"/lib{ssl.3,crypto.3,yaml-0.2}.dylib package/
+            install_name_tool -rpath "$PWD/$native" @loader_path package/stget
+            codesign --force --sign - package/stget
+          else
+            sudo apt-get install -y patchelf
+            for lib in "$native"/*.so*; do
+              if [[ -f "$lib" ]]; then
+                cp -L "$lib" package/
+              fi
+            done
+            patchelf --force-rpath --set-rpath '$ORIGIN' package/stget
+          fi
+          package/stget --help
+          package/stget --version
+          tar -czf "stget-$platform.tar.gz" -C package .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stget-${{ matrix.runner }}
+          path: stget-*.tar.gz
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes stget-*.tar.gz

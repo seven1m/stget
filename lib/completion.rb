@@ -10,7 +10,7 @@ module Completion
 
     choices = case args
               when []
-                device ? %w[folders ls get cache] : %w[device folders ls get cache id --device --help]
+                device ? %w[folders ls get cache] : %w[device folders ls get cache id --device --help --version]
               when ['--device'], %w[device default]
                 names
               when %w[device remove]

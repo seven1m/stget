@@ -15,7 +15,7 @@ build: build/stget
 natalie: $(NATALIE)
 
 $(NATALIE):
-	@case "$(PLATFORM)" in arm64-darwin|x86_64-linux) ;; \
+	@case "$(PLATFORM)" in arm64-darwin|x86_64-linux|aarch64-linux) ;; \
 	  *) echo "No Natalie nightly for $(PLATFORM)" >&2; exit 1 ;; esac
 	mkdir -p build
 	curl -fsSL --retry 3 https://api.github.com/repos/natalie-lang/natalie/releases/tags/nightly -o build/nightly.json
